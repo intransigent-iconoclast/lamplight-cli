@@ -114,10 +114,15 @@ func printOrganizeItem(cmd *cobra.Command, item service.OrganizeItem) {
 	switch {
 	case item.Err != nil:
 		fmt.Fprintf(out, "  ✗  %s\n     %v\n", title, item.Err)
+		return
 	case item.Placed == "library":
 		fmt.Fprintf(out, "  ✓  %s\n     → %s\n", title, item.Dest)
 	default:
 		fmt.Fprintf(out, "  →  %s\n     → %s\n", title, item.Dest)
+	}
+	// companion files from the same download routed to a different library
+	for _, c := range item.Companions {
+		fmt.Fprintf(out, "     + %s\n", c)
 	}
 }
 
