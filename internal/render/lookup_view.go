@@ -8,13 +8,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/dao"
-	"github.com/intransigent-iconoclast/lamplight-cli/pkg/service"
 	utils "github.com/intransigent-iconoclast/lamplight-cli/pkg/util"
-)
-
-const (
-	glyphOwned   = "✓"
-	glyphMissing = "○"
 )
 
 type Options struct {
@@ -22,154 +16,153 @@ type Options struct {
 	Width int
 }
 
-// Color auto-disables when w isn't a color-capable terminal, so the same path
-// is safe for pipes, files and tests.
-func Lookup(w io.Writer, res *service.LookupResult, opts Options) {
-	width := opts.Width
-	if width <= 0 {
-		width = 100
-	}
-
-	titleW := width - 22
-	if titleW < 20 {
-		titleW = 20
-	}
-	if titleW > 70 {
-		titleW = 70
-	}
-
-	if opts.Plain {
-		renderPlain(w, res, titleW)
-		return
-	}
-	renderRich(w, res, titleW)
+// Colors for format kinds, shared by the dots, the FORMAT column and the
+// legend, so "pink = audiobook" means the same thing on every screen.
+var kindColor = map[string]string{
+	utils.KindEbook:     "39",  // blue
+	utils.KindAudiobook: "213", // pink
+	utils.KindComic:     "214", // orange
+	"unknown":           "245", // grey
 }
 
-func renderRich(w io.Writer, res *service.LookupResult, titleW int) {
-	r := lipgloss.NewRenderer(w)
-
-	nameStyle := r.NewStyle().Bold(true)
-	bioStyle := r.NewStyle().Faint(true)
-	card := r.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("63")).
-		Padding(0, 1)
-
-	header := nameStyle.Render(res.Author.Name)
-	if bio := strings.TrimSpace(res.Author.Bio); bio != "" {
-		header += "\n" + bioStyle.Render(utils.SmartTruncate(bio, titleW+10))
-	}
-	fmt.Fprintln(w, card.Render(header))
-	fmt.Fprintln(w)
-
-	seriesStyle := r.NewStyle().Bold(true).Foreground(lipgloss.Color("75"))
-	idxStyle := r.NewStyle().Faint(true)
-	yearStyle := r.NewStyle().Faint(true)
-	ratingStyle := r.NewStyle().Foreground(lipgloss.Color("220"))
-	ownedGlyph := r.NewStyle().Foreground(lipgloss.Color("42")).Render(glyphOwned)
-	missingRow := r.NewStyle().Faint(true)
-
-	idx := 0
-	row := func(b dao.Book) {
-		idx++
-		idxCol := padLeft(strconv.Itoa(idx), 3)
-		titleCol := padRight(utils.SmartTruncate(utils.CleanString(b.Title), titleW), titleW)
-		yearCol := yearStr(b.Year)
-		rateCol := ratingStr(b.Rating)
-
-		if b.Owned {
-			fmt.Fprintf(w, "  %s %s  %s  %s  %s\n",
-				ownedGlyph, idxStyle.Render(idxCol), titleCol,
-				yearStyle.Render(yearCol), ratingStyle.Render(rateCol))
-			return
-		}
-		// dim the whole missing row in one pass to avoid nested-ANSI breakage
-		plain := fmt.Sprintf("%s %s  %s  %s  %s", glyphMissing, idxCol, titleCol, yearCol, rateCol)
-		fmt.Fprintf(w, "  %s\n", missingRow.Render(plain))
-	}
-
-	for _, s := range res.Series {
-		fmt.Fprintln(w, " "+seriesStyle.Render(s.Name))
-		for _, b := range s.Books {
-			row(b)
-		}
-		fmt.Fprintln(w)
-	}
-	if len(res.Standalone) > 0 {
-		if len(res.Series) > 0 {
-			fmt.Fprintln(w, " "+seriesStyle.Render("Other books"))
-		}
-		for _, b := range res.Standalone {
-			row(b)
-		}
-		fmt.Fprintln(w)
-	}
-
-	legend := fmt.Sprintf(" %s owned   %s missing", ownedGlyph, glyphMissing)
-	hint := r.NewStyle().Faint(true).Render("lamplight lookup --get <n>  →  search & download")
-	fmt.Fprintf(w, "%s    %s\n", legend, hint)
+// Letters stand in for the colored dots when there's no color (pipes, --plain).
+var kindLetter = map[string]string{
+	utils.KindEbook:     "E",
+	utils.KindAudiobook: "A",
+	utils.KindComic:     "C",
+	"unknown":           "?",
 }
 
-func renderPlain(w io.Writer, res *service.LookupResult, titleW int) {
-	fmt.Fprintln(w, res.Author.Name)
-	if bio := strings.TrimSpace(res.Author.Bio); bio != "" {
-		fmt.Fprintln(w, utils.SmartTruncate(bio, titleW+10))
-	}
-	fmt.Fprintln(w)
+const (
+	dotHave = "●"
+	dotNot  = "○"
+)
 
-	idx := 0
-	row := func(b dao.Book) {
-		idx++
-		glyph := glyphMissing
-		if b.Owned {
-			glyph = glyphOwned
-		}
-		title := padRight(utils.SmartTruncate(utils.CleanString(b.Title), titleW), titleW)
-		fmt.Fprintf(w, "  %s %s  %s  %s  %s\n",
-			glyph, padLeft(strconv.Itoa(idx), 3), title, yearStr(b.Year), ratingStr(b.Rating))
-	}
-
-	for _, s := range res.Series {
-		fmt.Fprintln(w, s.Name)
-		for _, b := range s.Books {
-			row(b)
-		}
-		fmt.Fprintln(w)
-	}
-	if len(res.Standalone) > 0 {
-		if len(res.Series) > 0 {
-			fmt.Fprintln(w, "Other books")
-		}
-		for _, b := range res.Standalone {
-			row(b)
-		}
-		fmt.Fprintln(w)
-	}
-	fmt.Fprintf(w, "%s owned  %s missing\n", glyphOwned, glyphMissing)
-}
-
-// Books renders a flat, numbered book-search result list. Unlike Lookup (which
-// is one author's catalog), these span many authors, so the author name is
-// shown per row — a common-word query blends title- and author-matches, and the
-// author column is what makes that legible.
+// Books renders the OpenLibrary matches. The first column shows which formats
+// you already have — one colored dot per format — or ○ for none.
 func Books(w io.Writer, books []dao.Book, opts Options) {
-	width := opts.Width
-	if width <= 0 {
-		width = 100
+	r := newRenderer(w, opts.Plain)
+	color := hasColor(r)
+
+	t := table{
+		width: widthOr(opts.Width),
+		cols: []column{
+			{header: "", min: 2}, // format dots — same width in every table
+			{header: "#", align: alignRight, min: 2},
+			{header: "TITLE", flex: true, min: 18},
+			{header: "AUTHOR", flex: true, min: 14},
+			{header: "YEAR", align: alignRight},
+			{header: "RATING"},
+		},
 	}
-	titleW := (width - 24) / 2
-	if titleW < 18 {
-		titleW = 18
+	var kinds []string
+	for i, b := range books {
+		kinds = append(kinds, b.OwnedFormats...)
+		t.rows = append(t.rows, []cell{
+			ownedDots(b, color),
+			faintTxt(strconv.Itoa(i + 1)),
+			txt(utils.CleanString(b.Title)),
+			txt(firstAuthor(b)),
+			faintTxt(yearStr(b.Year)),
+			colored(ratingStr(b.Rating), "220"),
+		})
 	}
-	if titleW > 50 {
-		titleW = 50
+	t.render(w, r)
+	fmt.Fprintln(w)
+	legend(w, r, kinds)
+}
+
+// Releases renders indexer results — used by both `lookup` and `search`. It
+// deliberately says nothing about ownership: that can't be told reliably per
+// release, and the FORMAT column already says what each one is.
+func Releases(w io.Writer, releases []dao.SearchResult, opts Options) {
+	r := newRenderer(w, opts.Plain)
+
+	t := table{
+		width: widthOr(opts.Width),
+		cols: []column{
+			{header: "#", align: alignRight, min: 2},
+			{header: "TITLE", flex: true, min: 20},
+			{header: "FORMAT"},
+			{header: "INDEXER", flex: true, min: 8},
+			{header: "SIZE", align: alignRight},
+			{header: "SEED", align: alignRight},
+			{header: "LEECH", align: alignRight},
+		},
 	}
-	authorW := titleW
-	if opts.Plain {
-		renderBooksPlain(w, books, titleW, authorW)
-		return
+	for i, rel := range releases {
+		kind := utils.FormatKind(rel.Format)
+		if kind == "" {
+			kind = "unknown"
+		}
+		t.rows = append(t.rows, []cell{
+			faintTxt(strconv.Itoa(i + 1)),
+			txt(utils.CleanString(rel.Title)),
+			colored(orDash(rel.Format), kindColor[kind]),
+			faintTxt(utils.CleanIndexerName(rel.IndexerName)),
+			txt(sizeStr(rel.SizeBytes)),
+			colored(intStr(rel.Seeders), "42"),
+			faintTxt(intStr(rel.Leechers)),
+		})
 	}
-	renderBooksRich(w, books, titleW, authorW)
+	t.render(w, r)
+	fmt.Fprintln(w)
+}
+
+func ownedDots(b dao.Book, color bool) cell {
+	if len(b.OwnedFormats) == 0 {
+		if b.Owned { // owned, but the caller didn't say which format
+			return dotCell("unknown", true, color)
+		}
+		if color {
+			return faintTxt(dotNot)
+		}
+		return txt("-")
+	}
+	var c cell
+	for _, k := range b.OwnedFormats {
+		c = append(c, dotCell(k, true, color)...)
+	}
+	return c
+}
+
+func dotCell(kind string, have, color bool) cell {
+	if !color {
+		return txt(kindLetter[kind])
+	}
+	d := dotNot
+	if have {
+		d = dotHave
+	}
+	return colored(d, kindColor[kind])
+}
+
+// legend explains the dots, listing ebook and audiobook always and the rarer
+// kinds only when they appear on screen.
+func legend(w io.Writer, r *lipgloss.Renderer, seen []string) {
+	present := map[string]bool{utils.KindEbook: true, utils.KindAudiobook: true}
+	for _, k := range seen {
+		present[k] = true
+	}
+	color := hasColor(r)
+	faint := r.NewStyle().Faint(true)
+
+	var parts []string
+	for _, k := range []string{utils.KindEbook, utils.KindAudiobook, utils.KindComic, "unknown"} {
+		if !present[k] {
+			continue
+		}
+		mark := kindLetter[k]
+		if color {
+			mark = r.NewStyle().Foreground(lipgloss.Color(kindColor[k])).Render(dotHave)
+		}
+		parts = append(parts, mark+" "+k)
+	}
+	key := "filled = you have it  ○ = not yet"
+	if !color {
+		key = "letters = formats you have  - = not yet"
+	}
+	fmt.Fprintf(w, "%s%s   %s\n", tableIndent, strings.Join(parts, "  "), faint.Render(key))
 }
 
 func firstAuthor(b dao.Book) string {
@@ -179,56 +172,41 @@ func firstAuthor(b dao.Book) string {
 	return b.Authors[0]
 }
 
-func renderBooksRich(w io.Writer, books []dao.Book, titleW, authorW int) {
-	r := lipgloss.NewRenderer(w)
-	idxStyle := r.NewStyle().Faint(true)
-	authorStyle := r.NewStyle().Foreground(lipgloss.Color("75"))
-	yearStyle := r.NewStyle().Faint(true)
-	ratingStyle := r.NewStyle().Foreground(lipgloss.Color("220"))
-	ownedGlyph := r.NewStyle().Foreground(lipgloss.Color("42")).Render(glyphOwned)
-	missingRow := r.NewStyle().Faint(true)
-
-	for i, b := range books {
-		idxCol := padLeft(strconv.Itoa(i+1), 3)
-		titleCol := padRight(utils.SmartTruncate(utils.CleanString(b.Title), titleW), titleW)
-		authorCol := padRight(utils.SmartTruncate(firstAuthor(b), authorW), authorW)
-		yearCol := yearStr(b.Year)
-		rateCol := ratingStr(b.Rating)
-
-		if b.Owned {
-			fmt.Fprintf(w, "  %s %s  %s  %s  %s  %s\n",
-				ownedGlyph, idxStyle.Render(idxCol), titleCol,
-				authorStyle.Render(authorCol), yearStyle.Render(yearCol), ratingStyle.Render(rateCol))
-			continue
-		}
-		plain := fmt.Sprintf("%s %s  %s  %s  %s  %s", glyphMissing, idxCol, titleCol, authorCol, yearCol, rateCol)
-		fmt.Fprintf(w, "  %s\n", missingRow.Render(plain))
+func widthOr(w int) int {
+	if w <= 0 {
+		return 100
 	}
-	fmt.Fprintln(w)
-
-	legend := fmt.Sprintf(" %s owned   %s missing", ownedGlyph, glyphMissing)
-	hint := r.NewStyle().Faint(true).Render("lamplight lookup --get <n>  →  search & download")
-	fmt.Fprintf(w, "%s    %s\n", legend, hint)
+	return w
 }
 
-func renderBooksPlain(w io.Writer, books []dao.Book, titleW, authorW int) {
-	for i, b := range books {
-		glyph := glyphMissing
-		if b.Owned {
-			glyph = glyphOwned
-		}
-		titleCol := padRight(utils.SmartTruncate(utils.CleanString(b.Title), titleW), titleW)
-		authorCol := padRight(utils.SmartTruncate(firstAuthor(b), authorW), authorW)
-		fmt.Fprintf(w, "  %s %s  %s  %s  %s  %s\n",
-			glyph, padLeft(strconv.Itoa(i+1), 3), titleCol, authorCol, yearStr(b.Year), ratingStr(b.Rating))
+func sizeStr(b *int64) string {
+	if b == nil || *b <= 0 {
+		return "-"
 	}
-	fmt.Fprintln(w)
-	fmt.Fprintf(w, "%s owned  %s missing\n", glyphOwned, glyphMissing)
+	mb := float64(*b) / 1_000_000
+	if mb >= 1000 {
+		return fmt.Sprintf("%.1f GB", mb/1000)
+	}
+	return fmt.Sprintf("%.1f MB", mb)
+}
+
+func intStr(n *int) string {
+	if n == nil {
+		return "-"
+	}
+	return strconv.Itoa(*n)
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
 }
 
 func yearStr(year int) string {
 	if year <= 0 {
-		return "    "
+		return ""
 	}
 	return strconv.Itoa(year)
 }
@@ -238,18 +216,4 @@ func ratingStr(rating float64) string {
 		return ""
 	}
 	return fmt.Sprintf("★%.1f", rating)
-}
-
-func padRight(s string, w int) string {
-	if gap := w - lipgloss.Width(s); gap > 0 {
-		return s + strings.Repeat(" ", gap)
-	}
-	return s
-}
-
-func padLeft(s string, w int) string {
-	if gap := w - lipgloss.Width(s); gap > 0 {
-		return strings.Repeat(" ", gap) + s
-	}
-	return s
 }

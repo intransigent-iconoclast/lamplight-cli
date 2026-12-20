@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/intransigent-iconoclast/lamplight-cli/pkg/dao"
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/domain/entity"
 	"gorm.io/gorm"
 )
@@ -118,6 +119,30 @@ func (r *HistoryRepository) UpdateStatusAndPath(ctx context.Context, id uint, st
 		Model(&entity.DownloadHistory{}).
 		Where("id = ?", id).
 		Updates(map[string]any{"status": status, "file_path": filePath})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("no entry found with id %d", id)
+	}
+	return nil
+}
+
+// AttachMetadata records the confirmed canonical work identity on a history
+// entry. It is the single shared write path for both the download-time grab and
+// any later re-match, so CLI and a future frontend converge here.
+func (r *HistoryRepository) AttachMetadata(ctx context.Context, id uint, w dao.CanonicalWork) error {
+	result := r.db.WithContext(ctx).
+		Model(&entity.DownloadHistory{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"book_title":         w.Title,
+			"book_author":        w.PrimaryAuthor(),
+			"book_year":          w.Year,
+			"work_key":           w.WorkKey,
+			"cover_url":          w.CoverURL,
+			"metadata_confirmed": true,
+		})
 	if result.Error != nil {
 		return result.Error
 	}

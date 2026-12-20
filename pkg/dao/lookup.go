@@ -29,8 +29,9 @@ type Book struct {
 	SeriesName string
 	SeriesPos  float64
 
-	Owned   bool
-	WorkKey string
+	Owned        bool
+	OwnedFormats []string // format kinds already in your history: "ebook", "audiobook", "comic", "unknown"
+	WorkKey      string
 }
 
 // AuthorLink is an external link on an author's OpenLibrary record (official

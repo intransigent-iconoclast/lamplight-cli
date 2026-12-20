@@ -2,9 +2,9 @@ package cmd
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
+	"github.com/intransigent-iconoclast/lamplight-cli/internal/render"
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/client"
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/constants"
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/dao"
@@ -88,39 +88,8 @@ var searchCmd = &cobra.Command{
 			return nil
 		}
 
-		// non-title columns take ~68 chars, title gets the rest (min 20, max 80)
-		termW := utils.TerminalWidth()
-		titleMax := termW - 68
-		if titleMax < 20 {
-			titleMax = 20
-		}
-		if titleMax > 80 {
-			titleMax = 80
-		}
-
-		_ = utils.PrintOutput(out, string(utils.SEARCH_RESULTS), res,
-			func(d dao.SearchResult) []string {
-				size := "?"
-				if d.SizeBytes != nil {
-					size = utils.BytesToMb(int(*d.SizeBytes))
-				}
-				seeders := "?"
-				if d.Seeders != nil {
-					seeders = strconv.Itoa(*d.Seeders)
-				}
-				leechers := "?"
-				if d.Leechers != nil {
-					leechers = strconv.Itoa(*d.Leechers)
-				}
-				return []string{
-					utils.SmartTruncate(utils.CleanString(d.Title), titleMax),
-					d.Format,
-					utils.CleanIndexerName(d.IndexerName),
-					size,
-					seeders,
-					leechers,
-				}
-			})
+		plain, _ := cmd.Flags().GetBool("plain")
+		render.Releases(out, res, render.Options{Plain: plain, Width: utils.TerminalWidth()})
 
 		// Cache results
 		cache := repository.NewCacheRepository(db)
@@ -139,5 +108,6 @@ func init() {
 	searchCmd.Flags().IntP("limit", "l", 15, "Maximum number of items to return.")
 	searchCmd.Flags().BoolP("books", "b", true, "Filter by book categories (default true).")
 	searchCmd.Flags().StringP("sort", "s", "seeders", "Sort results by: seeders, leechers, size, title.")
+	searchCmd.Flags().Bool("plain", false, "plain output — no color.")
 	searchCmd.Flags().StringP("type", "t", "", "Filter by type: all, book (epub/pdf/mobi), audiobook, comic, epub, pdf, mobi, unknown.")
 }
