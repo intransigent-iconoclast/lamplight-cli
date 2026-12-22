@@ -43,7 +43,12 @@ type DispatchResult struct {
 // Dispatch resolves the result's link, sends it to the highest-priority download
 // client, and records a history entry. Returns ErrAlreadyInHistory if the link is
 // already known and force is false.
-func (s *DownloadService) Dispatch(ctx context.Context, result dao.SearchResult, force bool) (*DispatchResult, error) {
+//
+// work is optional: when non-nil (the lookup-first grab path resolved a canonical
+// OpenLibrary work), its identity is persisted on the history entry so organize
+// can name files from it instead of embedded tags. Pass nil for a raw download
+// with no resolved work.
+func (s *DownloadService) Dispatch(ctx context.Context, result dao.SearchResult, force bool, work *dao.CanonicalWork) (*DispatchResult, error) {
 	exists, err := s.histRepo.ExistsByLink(ctx, result.Link)
 	if err == nil && exists && !force {
 		return nil, ErrAlreadyInHistory
@@ -76,6 +81,14 @@ func (s *DownloadService) Dispatch(ctx context.Context, result dao.SearchResult,
 		SizeBytes:      sizeBytes,
 		Status:         entity.StatusSnatched,
 		TorrentHash:    hash,
+	}
+	if work != nil && !work.IsZero() {
+		entry.BookTitle = work.Title
+		entry.BookAuthor = work.PrimaryAuthor()
+		entry.BookYear = work.Year
+		entry.WorkKey = work.WorkKey
+		entry.CoverURL = work.CoverURL
+		entry.MetadataConfirmed = true
 	}
 
 	out := &DispatchResult{Title: result.Title, Hash: hash, ClientName: details.Name}

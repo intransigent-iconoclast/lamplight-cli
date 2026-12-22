@@ -52,13 +52,21 @@ use --force to download anyway if you know what you're doing.
 			fmt.Fprintf(out, "heads up: these results are %.0f minutes old\n", age.Minutes())
 		}
 
+		// If the cached results came from a lookup-first search, recover the
+		// resolved canonical work so we can attach it to history. A plain search
+		// leaves no work, so this is nil and the download stays unresolved.
+		work, err := cacheRepo.GetCachedWork(ctx)
+		if err != nil {
+			fmt.Fprintf(out, "warning: failed to read cached metadata: %v\n", err)
+		}
+
 		downloadSvc := service.NewDownloadService(
 			repository.NewHistoryRepository(db),
 			repository.NewDownloaderRepository(db),
 			&http.Client{Timeout: 20 * time.Second},
 		)
 
-		res, err := downloadSvc.Dispatch(ctx, *selectedResult, force)
+		res, err := downloadSvc.Dispatch(ctx, *selectedResult, force, work)
 		if err != nil {
 			if errors.Is(err, service.ErrAlreadyInHistory) {
 				return fmt.Errorf("'%s' is already in your history — use --force to download it again", selectedResult.Title)

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/dao"
+	utils "github.com/intransigent-iconoclast/lamplight-cli/pkg/util"
 )
 
 // reference https://openlibrary.org/swagger/docs
@@ -27,7 +28,7 @@ type Series struct {
 }
 
 // Flat is every book in display order (series first, then standalone) so a
-// 1-based index into it matches the rendered list and `lookup --get N`.
+// 1-based index into it matches the rendered list.
 type LookupResult struct {
 	Author     dao.Author
 	Series     []Series
@@ -139,30 +140,64 @@ func groupBooks(result *LookupResult, books []dao.Book) {
 }
 
 // Marks a book owned when its title appears within any download-history title,
-// which often carry format/author junk around it.
+// which often carry format/author junk around it. Each history entry also
+// remembers its format kind (ebook / audiobook / comic), detected from the same
+// junk, so callers can say *which* versions you already have.
 type HistoryOwnedIndex struct {
-	normalizedTitles []string
+	entries []ownedEntry
 }
 
+type ownedEntry struct {
+	title string // normalized
+	kind  string // utils.KindEbook / KindAudiobook / KindComic, or "" if unknown
+}
+
+// NewHistoryOwnedIndex takes history titles. A title may have the downloaded
+// file path appended (separated by a space) — that only improves format
+// detection, since the path's extension (.m4b, .epub) is the clearest signal.
 func NewHistoryOwnedIndex(historyTitles []string) *HistoryOwnedIndex {
-	normalized := make([]string, 0, len(historyTitles))
+	entries := make([]ownedEntry, 0, len(historyTitles))
 	for _, t := range historyTitles {
-		normalized = append(normalized, normalizeTitle(t))
+		entries = append(entries, ownedEntry{
+			title: normalizeTitle(t),
+			kind:  utils.FormatKind(string(utils.DetectFormat("", nil, t))),
+		})
 	}
-	return &HistoryOwnedIndex{normalizedTitles: normalized}
+	return &HistoryOwnedIndex{entries: entries}
 }
 
+// Owns matches on whole words, so a short title like "It" doesn't match inside
+// an unrelated history title ("w-it-h", "Pr-it-chett").
 func (h *HistoryOwnedIndex) Owns(title string) bool {
+	return len(h.OwnedKinds(title)) > 0
+}
+
+// OwnedKinds lists the format kinds you already have for a title, in a stable
+// order (ebook, audiobook, comic). An owned entry whose format couldn't be
+// detected is reported as "unknown". Empty means not owned.
+func (h *HistoryOwnedIndex) OwnedKinds(title string) []string {
 	needle := normalizeTitle(title)
 	if needle == "" {
-		return false
+		return nil
 	}
-	for _, hay := range h.normalizedTitles {
-		if strings.Contains(hay, needle) {
-			return true
+	needle = " " + needle + " "
+	seen := map[string]bool{}
+	for _, e := range h.entries {
+		if strings.Contains(" "+e.title+" ", needle) {
+			k := e.kind
+			if k == "" {
+				k = "unknown"
+			}
+			seen[k] = true
 		}
 	}
-	return false
+	var kinds []string
+	for _, k := range []string{utils.KindEbook, utils.KindAudiobook, utils.KindComic, "unknown"} {
+		if seen[k] {
+			kinds = append(kinds, k)
+		}
+	}
+	return kinds
 }
 
 func normalizeTitle(s string) string {

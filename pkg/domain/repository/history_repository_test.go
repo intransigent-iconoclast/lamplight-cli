@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/intransigent-iconoclast/lamplight-cli/pkg/dao"
 	"github.com/intransigent-iconoclast/lamplight-cli/pkg/domain/entity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -199,5 +200,35 @@ func TestHistoryRepo_UpdateStatusAndPath(t *testing.T) {
 func TestHistoryRepo_Save_NilEntry_ReturnsError(t *testing.T) {
 	repo := NewHistoryRepository(openTestDB(t))
 	err := repo.Save(context.Background(), nil)
+	assert.Error(t, err)
+}
+
+func TestHistoryRepo_AttachMetadata_RoundTrips(t *testing.T) {
+	repo := NewHistoryRepository(openTestDB(t))
+	ctx := context.Background()
+
+	entry := &entity.DownloadHistory{Title: "A.Trade.of.Blood.2026.M4B", Link: "magnet:?x", Status: entity.StatusSnatched}
+	require.NoError(t, repo.Save(ctx, entry))
+
+	require.NoError(t, repo.AttachMetadata(ctx, entry.ID, dao.CanonicalWork{
+		Title:    "A Trade of Blood",
+		Authors:  []string{"Robert Jackson Bennett"},
+		Year:     2026,
+		WorkKey:  "/works/OL1W",
+		CoverURL: "https://covers/1.jpg",
+	}))
+
+	got, err := repo.FindByID(ctx, entry.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "A Trade of Blood", got.BookTitle)
+	assert.Equal(t, "Robert Jackson Bennett", got.BookAuthor)
+	assert.Equal(t, 2026, got.BookYear)
+	assert.Equal(t, "/works/OL1W", got.WorkKey)
+	assert.True(t, got.MetadataConfirmed)
+}
+
+func TestHistoryRepo_AttachMetadata_UnknownID(t *testing.T) {
+	repo := NewHistoryRepository(openTestDB(t))
+	err := repo.AttachMetadata(context.Background(), 999, dao.CanonicalWork{Title: "x"})
 	assert.Error(t, err)
 }

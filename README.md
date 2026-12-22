@@ -156,27 +156,39 @@ Results are cached for 30 minutes. After that you'll need to re-run your search.
 
 ### lookup
 
-Look up an author's bibliography and see, at a glance, which books you already
-have. Metadata comes from [OpenLibrary](https://openlibrary.org) — no API key,
-no setup.
+The guided way to grab a book: find it on [OpenLibrary](https://openlibrary.org)
+first, then search your indexers for exactly that book. No API key, no setup.
 
 ```bash
-lamplight lookup "becky chambers"
-lamplight lookup "becky chambers" --plain     # no color/borders — good for pipes
-lamplight lookup "becky chambers" --json      # machine-readable
-lamplight lookup --get 6                        # search & download book #6 from the last lookup
+lamplight lookup "project hail mary"
+lamplight lookup "becky chambers"          # an author works too
+lamplight lookup "dune" --type m4b         # prefer audiobook releases
+lamplight lookup "dune" --json             # just the OpenLibrary matches, as JSON
 ```
 
-Each book is marked `✓` (in your download history) or `○` (missing), with the
-publish year and average rating. `--get N` takes a book from your last lookup,
-runs a search for it, and caches the results — so you can follow up with
-`lamplight download <index>` exactly like a normal search.
+It walks you through three steps, and you can press `q` at any of them to stop:
+
+1. **Pick the book** from the OpenLibrary matches. `✓` means it's already in your
+   download history.
+2. **Pick a release** from your indexers, ranked for that book (title match,
+   then format, then seeders).
+3. **Confirm.** Nothing is sent to your download client until you answer `y`.
+
+The download remembers which book it is, so `lamplight organize` names the files
+from the book's real title and author instead of the release name. If you stop
+at step 2, `lamplight download <index>` still works on those results and keeps
+the link to the book.
+
+`lamplight search` is still there for a raw indexer search.
 
 | Flag | What it does |
 |------|-------------|
-| `--get` | Search & download book N from your last lookup |
-| `--plain` | Plain output — no color or borders |
-| `--json` | Output raw JSON |
+| `-t`, `--type` | Prefer releases of this format (`epub`, `m4b`, `pdf`, `audiobook`, ...) |
+| `-l`, `--limit` | How many OpenLibrary matches to show (default 10) |
+| `-y`, `--yes` | No prompts: take the top book and release and download (needs a confident title match) |
+| `-f`, `--force` | Download even if it's already in your history |
+| `--plain` | Plain output — no color |
+| `--json` | Print the OpenLibrary matches as JSON and stop |
 
 > Ownership is matched against your download history for now. Connecting a
 > library server (Komga/Kavita/Calibre) for a complete picture is on the roadmap.

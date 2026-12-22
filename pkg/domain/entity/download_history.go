@@ -22,6 +22,16 @@ type DownloadHistory struct {
 	TorrentHash    string         `gorm:"size:64"`  // hash returned by deluge on add
 	FilePath       string         `gorm:"size:2048"` // full path once completed
 	DownloadedAt   time.Time      `gorm:"not null"`
+
+	// Canonical work identity, resolved from OpenLibrary and confirmed by the
+	// user during the lookup-first discovery flow. When MetadataConfirmed is
+	// true, organize names files from these fields instead of embedded tags.
+	BookTitle         string `gorm:"size:1024"`
+	BookAuthor        string `gorm:"size:512"`
+	BookYear          int
+	WorkKey           string `gorm:"size:255"` // OpenLibrary work key, e.g. "/works/OL123W"
+	CoverURL          string `gorm:"size:2048"`
+	MetadataConfirmed bool   `gorm:"default:false"`
 }
 
 func (DownloadHistory) TableName() string {

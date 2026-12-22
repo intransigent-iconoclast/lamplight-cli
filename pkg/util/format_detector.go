@@ -79,3 +79,25 @@ func DetectFormat(formatAttr string, categories []int, title string) Format {
 
 	return FormatUnknown
 }
+
+// Format kinds group formats the way a reader thinks about them: you either
+// have the ebook, the audiobook, or the comic — not "the mobi".
+const (
+	KindEbook     = "ebook"
+	KindAudiobook = "audiobook"
+	KindComic     = "comic"
+)
+
+// FormatKind maps a detected format (epub, m4b → audiobook, ...) to its kind,
+// or "" when the format isn't known.
+func FormatKind(format string) string {
+	switch Format(strings.ToLower(strings.TrimSpace(format))) {
+	case FormatEPUB, FormatPDF, FormatMOBI:
+		return KindEbook
+	case FormatAudiobook:
+		return KindAudiobook
+	case FormatComic:
+		return KindComic
+	}
+	return ""
+}

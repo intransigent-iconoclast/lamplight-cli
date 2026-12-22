@@ -147,3 +147,28 @@ func TestSearchAuthorsPassesThroughWithoutOwnership(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, candidates, got)
 }
+
+func TestHistoryOwnedIndex_MatchesWholeWordsOnly(t *testing.T) {
+	idx := NewHistoryOwnedIndex([]string{
+		"Polybius by Collin Armstrong [ENG / EPUB]",
+		"Coping with Grief [EPUB]",
+		"It by Stephen King [ENG / M4B]",
+	})
+	assert.True(t, idx.Owns("Polybius"))
+	assert.True(t, idx.Owns("It"), "a real whole-word match still counts")
+
+	idx = NewHistoryOwnedIndex([]string{"Coping with Grief [EPUB]"})
+	assert.False(t, idx.Owns("It"), "'it' inside 'with' must not count as owned")
+}
+
+func TestHistoryOwnedIndex_OwnedKinds(t *testing.T) {
+	idx := NewHistoryOwnedIndex([]string{
+		"A Trade of Blood by Robert Jackson Bennett [ENG / EPUB] [VIP]",
+		"A Trade of Blood by Robert Jackson Bennett [ENG / M4B] [VIP] /media/audiobooks/A Trade of Blood.m4b",
+		"Kindred",
+	})
+	assert.Equal(t, []string{"ebook", "audiobook"}, idx.OwnedKinds("A Trade of Blood"))
+	assert.Equal(t, []string{"unknown"}, idx.OwnedKinds("Kindred"), "owned, format not detectable")
+	assert.Empty(t, idx.OwnedKinds("Foundryside"))
+	assert.True(t, idx.Owns("Kindred"))
+}

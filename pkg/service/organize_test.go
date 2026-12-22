@@ -64,13 +64,13 @@ func TestOrganizeEntry_FileRouted_ToOrganizeFile(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "mystery_book_no_author.pdf")
 	require.NoError(t, os.WriteFile(src, []byte{}, 0o644))
 
-	res, err := organizeEntry(src, libraryRoot, "", "", "{author}/{title}", false)
+	res, err := organizeEntry(src, libraryRoot, "", "", "{author}/{title}", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "uncategorized", res.Placed)
 }
 
 func TestOrganizeEntry_NonExistentPath_ReturnsError(t *testing.T) {
-	_, err := organizeEntry("/tmp/does-not-exist.epub", t.TempDir(), "", "", "{author}/{title}", false)
+	_, err := organizeEntry("/tmp/does-not-exist.epub", t.TempDir(), "", "", "{author}/{title}", false, nil)
 	assert.Error(t, err)
 }
 
@@ -81,7 +81,7 @@ func TestOrganizeFile_IncompleteMetadata_GoesToUncategorized(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "mystery.epub")
 	require.NoError(t, os.WriteFile(src, []byte("not a real epub"), 0o644))
 
-	_, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title}", false)
+	_, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title}", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "uncategorized", placed)
 	_, statErr := os.Stat(filepath.Join(libraryRoot, "uncategorized", "mystery.epub"))
@@ -92,7 +92,7 @@ func TestOrganizeFile_CompleteMetadata_GoesToLibrary(t *testing.T) {
 	libraryRoot := t.TempDir()
 	src := makeOrganizeEPUB(t, "Dune", "Frank Herbert", "1965")
 
-	relPath, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false)
+	relPath, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", placed)
 	// relPath includes the extension
@@ -105,7 +105,7 @@ func TestOrganizeFile_DryRun_DoesNotMoveFile(t *testing.T) {
 	libraryRoot := t.TempDir()
 	src := makeOrganizeEPUB(t, "Dune", "Frank Herbert", "1965")
 
-	_, _, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", true)
+	_, _, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", true, nil)
 	require.NoError(t, err)
 	// source must still exist
 	_, statErr := os.Stat(src)
@@ -121,12 +121,12 @@ func TestOrganizeFile_ConflictResolved(t *testing.T) {
 
 	// organize first copy
 	src1 := makeOrganizeEPUB(t, "Dune", "Frank Herbert", "1965")
-	_, _, err := organizeFile(src1, libraryRoot, "", "", tmpl, false)
+	_, _, err := organizeFile(src1, libraryRoot, "", "", tmpl, false, nil)
 	require.NoError(t, err)
 
 	// organize second copy — should get _2 suffix
 	src2 := makeOrganizeEPUB(t, "Dune", "Frank Herbert", "1965")
-	relPath2, _, err := organizeFile(src2, libraryRoot, "", "", tmpl, false)
+	relPath2, _, err := organizeFile(src2, libraryRoot, "", "", tmpl, false, nil)
 	require.NoError(t, err)
 
 	// relPath must reflect the actual _2 file, not the original name
@@ -144,7 +144,7 @@ func TestOrganizeDir_SingleFile_Unwrapped(t *testing.T) {
 	epubPath := makeOrganizeEPUBInDir(t, srcDir, "test.epub", "Dune", "Frank Herbert", "1965")
 	_ = epubPath
 
-	res, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false)
+	res, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", res.Placed)
 	// file exists flat, not in a subfolder
@@ -156,7 +156,7 @@ func TestOrganizeDir_NoBookFiles_ReturnsError(t *testing.T) {
 	srcDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "notes.txt"), []byte{}, 0o644))
 
-	_, err := organizeDir(srcDir, t.TempDir(), "", "", "{author}/{title}", false)
+	_, err := organizeDir(srcDir, t.TempDir(), "", "", "{author}/{title}", false, nil)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "no book files")
 }
@@ -169,7 +169,7 @@ func TestOrganizeDir_MultipleAudioFiles_StaysTogether(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "01.mp3", "Dune", "Frank Herbert", "1965")
 	makeOrganizeMP3InDir(t, srcDir, "02.mp3", "Dune", "Frank Herbert", "1965")
 
-	res, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false)
+	res, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", res.Placed)
 	assert.Equal(t, "Frank Herbert/Dune (1965)", res.Dest)
@@ -190,7 +190,7 @@ func TestOrganizeDir_MultipleFiles_IncompleteMetadata_GoesToUncategorized(t *tes
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "chapter01.mp3"), []byte(""), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "chapter02.mp3"), []byte(""), 0o644))
 
-	res, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title}", false)
+	res, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title}", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "uncategorized", res.Placed)
 }
@@ -202,7 +202,7 @@ func TestOrganizeDir_SourceRemovedAfterMove(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "01.mp3", "Dune", "Frank Herbert", "1965")
 	makeOrganizeMP3InDir(t, srcDir, "02.mp3", "Dune", "Frank Herbert", "1965")
 
-	_, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false)
+	_, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 
 	// source directory should be gone
@@ -221,7 +221,7 @@ func TestOrganizeDir_SourceRemovedEvenWithSubdirs(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "01.mp3", "Dune", "Frank Herbert", "1965")
 	makeOrganizeMP3InDir(t, srcDir, "02.mp3", "Dune", "Frank Herbert", "1965")
 
-	_, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false)
+	_, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 
 	_, statErr := os.Stat(srcDir)
@@ -235,7 +235,7 @@ func TestOrganizeDir_DryRun_DoesNotMove(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "01.mp3", "Dune", "Frank Herbert", "1965")
 	makeOrganizeMP3InDir(t, srcDir, "02.mp3", "Dune", "Frank Herbert", "1965")
 
-	_, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", true)
+	_, err := organizeDir(srcDir, libraryRoot, "", "", "{author}/{title} ({year})", true, nil)
 	require.NoError(t, err)
 
 	// source files still exist
@@ -256,7 +256,7 @@ func TestOrganizeFile_AudiobookPath_RoutesMP3(t *testing.T) {
 	audiobookRoot := t.TempDir()
 	src := makeOrganizeMP3InDir(t, t.TempDir(), "book.mp3", "Dune", "Frank Herbert", "1965")
 
-	_, placed, err := organizeFile(src, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false)
+	_, placed, err := organizeFile(src, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", placed)
 	// should be in the audiobook root, not the library root
@@ -272,7 +272,7 @@ func TestOrganizeFile_AudiobookPath_EPUBStaysInLibrary(t *testing.T) {
 	audiobookRoot := t.TempDir()
 	src := makeOrganizeEPUB(t, "Dune", "Frank Herbert", "1965")
 
-	_, placed, err := organizeFile(src, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false)
+	_, placed, err := organizeFile(src, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", placed)
 	// should be in library root, not audiobook root
@@ -288,7 +288,7 @@ func TestOrganizeDir_AudiobookPath_RoutesAudioDir(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "01.mp3", "Dune", "Frank Herbert", "1965")
 	makeOrganizeMP3InDir(t, srcDir, "02.mp3", "Dune", "Frank Herbert", "1965")
 
-	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false)
+	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", res.Placed)
 	// should be in audiobook root
@@ -303,7 +303,7 @@ func TestOrganizeFile_NoAudiobookPath_AudioGoesToLibrary(t *testing.T) {
 	src := makeOrganizeMP3InDir(t, t.TempDir(), "book.mp3", "Dune", "Frank Herbert", "1965")
 
 	// empty audiobook path — should fall back to library root
-	_, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false)
+	_, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "library", placed)
 	_, statErr := os.Stat(filepath.Join(libraryRoot, "Frank Herbert", "Dune (1965).mp3"))
@@ -320,7 +320,7 @@ func TestOrganizeFile_ExtendedAudioFormats_RouteToAudiobookRoot(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "book"+ext)
 			require.NoError(t, os.WriteFile(src, []byte("audio"), 0o644))
 
-			_, _, err := organizeFile(src, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false)
+			_, _, err := organizeFile(src, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false, nil)
 			require.NoError(t, err)
 
 			// lands somewhere under the audiobook root (metadata unreadable → uncategorized)
@@ -346,7 +346,7 @@ func TestOrganizeDir_AudioPlusPDF_SplitsAcrossLibraries(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "A Trade of Blood.mp3", "A Trade of Blood", "Robert Jackson Bennett", "2026")
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "booklet.pdf"), []byte("%PDF-1.4"), 0o644))
 
-	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false)
+	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 
 	// primary = the audiobook, placed flat in the audiobook root
@@ -382,7 +382,7 @@ func TestOrganizeDir_MultiChapterAudioPlusPDF_SplitsAcrossLibraries(t *testing.T
 	makeOrganizeMP3InDir(t, srcDir, "02.mp3", "Dune", "Frank Herbert", "1965")
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "booklet.pdf"), []byte("%PDF-1.4"), 0o644))
 
-	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false)
+	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 
 	// primary = the audiobook folder (the bigger group)
@@ -413,7 +413,7 @@ func TestOrganizeDir_AudioPlusComic_SplitsAcrossLibraries(t *testing.T) {
 	makeOrganizeMP3InDir(t, srcDir, "01.mp3", "Dune", "Frank Herbert", "1965")
 	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "extra.cbz"), []byte("PK\x03\x04"), 0o644))
 
-	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, comicsRoot, "{author}/{title} ({year})", false)
+	res, err := organizeDir(srcDir, libraryRoot, audiobookRoot, comicsRoot, "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
 
 	// audio is primary (same size, audiobook outranks comics on the tie)
