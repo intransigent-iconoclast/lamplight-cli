@@ -308,14 +308,14 @@ func docsToBooks(resp olWorksSearchResponse) []dao.Book {
 func (c *OpenLibraryClient) getJSON(ctx context.Context, u string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return fmt.Errorf("create request: %w", redactError(err))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "lamplight-cli (https://github.com/intransigent-iconoclast/lamplight-cli)")
 
 	resp, err := c.Client.Do(req)
 	if err != nil {
-		return fmt.Errorf("perform request: %w", err)
+		return fmt.Errorf("perform request: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -325,7 +325,7 @@ func (c *OpenLibraryClient) getJSON(ctx context.Context, u string, out any) erro
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read response body: %w", err)
+		return fmt.Errorf("read response body: %w", redactError(err))
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("decode response: %w", err)

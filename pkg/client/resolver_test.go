@@ -123,3 +123,22 @@ func TestResolve_ServerDown_ReturnsError(t *testing.T) {
 	_, err := Resolve(context.Background(), &http.Client{}, "http://127.0.0.1:19998/torrent")
 	assert.Error(t, err)
 }
+
+func TestResolve_MagnetOnTenthRedirect(t *testing.T) {
+	hops := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops++
+		if hops == 10 {
+			w.Header().Set("Location", "magnet:?xt=urn:btih:abc")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, "/next", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	// A tenth ordinary redirect would be refused; one to a magnet is the answer.
+	res, err := Resolve(context.Background(), srv.Client(), srv.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "magnet:?xt=urn:btih:abc", res.Magnet)
+}

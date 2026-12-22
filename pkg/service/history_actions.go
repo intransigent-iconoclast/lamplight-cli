@@ -15,7 +15,7 @@ import (
 type IndexResult struct {
 	Title   string
 	Warning string
-	// HadHash is set by CancelByIndex: true if the entry had a torrent hash and
+	// HadHash is set by CancelByIndex and CancelByID: true if the entry had a torrent hash and
 	// removal from the client was attempted, false if there was no hash to
 	// remove (client removal was skipped entirely — distinct from a removal
 	// that was attempted and failed, which sets Warning instead).
@@ -27,6 +27,26 @@ type IndexResult struct {
 // saving the new hash and resetting its status to snatched. On add failure the
 // entry is marked failed and an error is returned.
 func (s *DownloadService) RetryByIndex(ctx context.Context, index int) (*IndexResult, error) {
+	target, err := s.entryByIndex(ctx, index)
+	if err != nil {
+		return nil, err
+	}
+	return s.retryEntry(ctx, target)
+}
+
+// RetryByID is RetryByIndex for the entry with the given history row ID, which
+// stays the same as entries are added and removed. An unknown ID returns an error
+// matching gorm.ErrRecordNotFound.
+func (s *DownloadService) RetryByID(ctx context.Context, id uint) (*IndexResult, error) {
+	target, err := s.histRepo.FindByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("load history entry %d: %w", id, err)
+	}
+	return s.retryEntry(ctx, target)
+}
+
+// entryByIndex loads the entry at a 1-based position in HistoryRepository.FindAll.
+func (s *DownloadService) entryByIndex(ctx context.Context, index int) (*entity.DownloadHistory, error) {
 	entries, err := s.histRepo.FindAll(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load history: %w", err)
@@ -34,8 +54,10 @@ func (s *DownloadService) RetryByIndex(ctx context.Context, index int) (*IndexRe
 	if index <= 0 || index > len(entries) {
 		return nil, fmt.Errorf("index %d out of range (have %d entries)", index, len(entries))
 	}
-	target := entries[index-1]
+	return &entries[index-1], nil
+}
 
+func (s *DownloadService) retryEntry(ctx context.Context, target *entity.DownloadHistory) (*IndexResult, error) {
 	resolved, err := client.Resolve(ctx, s.http, target.Link)
 	if err != nil {
 		return nil, fmt.Errorf("resolve torrent: %w", err)
@@ -103,14 +125,25 @@ func (s *DownloadService) RetryAllFailed(ctx context.Context) ([]IndexResult, er
 // remove-on-client failure is non-fatal — the entry is still removed from
 // history, since the client may have already finished or lost the torrent.
 func (s *DownloadService) CancelByIndex(ctx context.Context, index int, deleteData bool) (*IndexResult, error) {
-	entries, err := s.histRepo.FindAll(ctx)
+	target, err := s.entryByIndex(ctx, index)
 	if err != nil {
-		return nil, fmt.Errorf("load history: %w", err)
+		return nil, err
 	}
-	if index <= 0 || index > len(entries) {
-		return nil, fmt.Errorf("index %d out of range (have %d entries)", index, len(entries))
+	return s.cancelEntry(ctx, target, deleteData)
+}
+
+// CancelByID is CancelByIndex for the entry with the given history row ID, which
+// stays the same as entries are added and removed. An unknown ID returns an error
+// matching gorm.ErrRecordNotFound.
+func (s *DownloadService) CancelByID(ctx context.Context, id uint, deleteData bool) (*IndexResult, error) {
+	target, err := s.histRepo.FindByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("load history entry %d: %w", id, err)
 	}
-	target := entries[index-1]
+	return s.cancelEntry(ctx, target, deleteData)
+}
+
+func (s *DownloadService) cancelEntry(ctx context.Context, target *entity.DownloadHistory, deleteData bool) (*IndexResult, error) {
 	result := &IndexResult{Title: target.Title}
 
 	if target.TorrentHash != "" {

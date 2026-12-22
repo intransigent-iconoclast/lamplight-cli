@@ -73,6 +73,7 @@ type OrganizeItem struct {
 	Dest       string   // relative destination to display
 	Companions []string // extra files from the same download routed to other libraries
 	Already    bool     // already inside a library root (no-op)
+	Warning    string   // non-fatal: filed, but the new location couldn't be saved to history
 	Err        error
 }
 
@@ -81,15 +82,17 @@ type OrganizeItem struct {
 // audiobook .m4b bundled with a companion .pdf) yields one primary placement
 // plus one companion per extra library the other files were routed to.
 type organizeResult struct {
-	Dest       string // primary relative destination (recorded in history + shown)
+	Dest       string // primary relative destination (shown)
+	AbsDest    string // primary absolute destination (recorded in history)
 	Placed     string // "library" | "uncategorized"
 	Companions []placement
 }
 
 // placement is a single organized destination within some library root.
 type placement struct {
-	dest   string
-	placed string
+	dest    string // relative, for display
+	absDest string // where the file or folder really is
+	placed  string
 }
 
 // OrganizeReport summarizes an OrganizeCompleted run.
@@ -105,14 +108,15 @@ type OrganizeReport struct {
 
 // OrganizeCompleted organizes every completed history entry into the library.
 func (s *OrganizeService) OrganizeCompleted(ctx context.Context, cfg *entity.LibraryConfig, dryRun bool) (*OrganizeReport, error) {
-	libraryPath := expandHome(cfg.LibraryPath)
-	audiobookPath := expandHome(cfg.AudiobookPath)
-	comicsPath := expandHome(cfg.ComicsPath)
+	roots, err := resolveRoots(cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	report := &OrganizeReport{
-		LibraryPath:   libraryPath,
-		AudiobookPath: audiobookPath,
-		ComicsPath:    comicsPath,
+		LibraryPath:   roots.library,
+		AudiobookPath: roots.audiobook,
+		ComicsPath:    roots.comics,
 	}
 
 	completed, err := s.histRepo.FindCompleted(ctx)
@@ -121,41 +125,153 @@ func (s *OrganizeService) OrganizeCompleted(ctx context.Context, cfg *entity.Lib
 	}
 
 	for _, entry := range completed {
-		filePath := entry.FilePath
-		if _, statErr := os.Stat(filePath); os.IsNotExist(statErr) && cfg.DelugePath != "" {
-			filePath = utils.TranslatePath(filePath, cfg.DelugePath, cfg.HostPath)
-		}
-
-		// already inside the library — nothing to do
-		if strings.HasPrefix(filePath, libraryPath) ||
-			(audiobookPath != "" && strings.HasPrefix(filePath, audiobookPath)) ||
-			(comicsPath != "" && strings.HasPrefix(filePath, comicsPath)) {
-			report.Already++
-			report.Items = append(report.Items, OrganizeItem{Title: entry.Title, Already: true})
-			continue
-		}
-
-		res, organizeErr := organizeEntry(filePath, libraryPath, audiobookPath, comicsPath, cfg.Template, dryRun, canonicalOverride(entry))
-		if organizeErr != nil {
+		item := s.organizeHistoryEntry(ctx, entry, cfg, roots, dryRun)
+		switch {
+		case item.Err != nil:
 			report.Skipped++
-			report.Items = append(report.Items, OrganizeItem{Title: entry.Title, Err: organizeErr})
-			continue
+		case item.Already:
+			report.Already++
+		default:
+			report.Moved++
 		}
-
-		if !dryRun {
-			_ = s.histRepo.UpdateStatusAndPath(ctx, entry.ID, entity.StatusCompleted, res.Dest)
-		}
-
-		report.Moved++
-		report.Items = append(report.Items, OrganizeItem{
-			Title:      entry.Title,
-			Placed:     res.Placed,
-			Dest:       displayDest(res.Dest, res.Placed),
-			Companions: displayCompanions(res.Companions),
-		})
+		report.Items = append(report.Items, item)
 	}
 
 	return report, nil
+}
+
+// OrganizeByID organizes the single history entry with the given row ID, naming
+// it from the entry's confirmed book metadata when there is any. An unknown ID
+// (errors.Is gorm.ErrRecordNotFound), or an entry that hasn't completed or has no
+// file path, returns an error; a failure to file it is reported on the item's Err,
+// as in OrganizeCompleted.
+func (s *OrganizeService) OrganizeByID(ctx context.Context, id uint, cfg *entity.LibraryConfig, dryRun bool) (*OrganizeItem, error) {
+	roots, err := resolveRoots(cfg)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := s.histRepo.FindByID(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("load history entry %d: %w", id, err)
+	}
+	if entry.Status != entity.StatusCompleted {
+		return nil, fmt.Errorf("history entry %d isn't completed (status: %s)", id, entry.Status)
+	}
+	if entry.FilePath == "" {
+		return nil, fmt.Errorf("history entry %d has no file path", id)
+	}
+	item := s.organizeHistoryEntry(ctx, *entry, cfg, roots, dryRun)
+	return &item, nil
+}
+
+// organizeHistoryEntry files one completed history entry and records its new
+// absolute location.
+func (s *OrganizeService) organizeHistoryEntry(ctx context.Context, entry entity.DownloadHistory, cfg *entity.LibraryConfig, roots libraryRoots, dryRun bool) OrganizeItem {
+	// Older versions recorded the destination relative to its library root.
+	if roots.holdsRelative(entry.FilePath) {
+		return OrganizeItem{Title: entry.Title, Already: true}
+	}
+
+	filePath := entry.FilePath
+	if _, statErr := os.Stat(filePath); os.IsNotExist(statErr) && cfg.DelugePath != "" {
+		filePath = utils.TranslatePath(filePath, cfg.DelugePath, cfg.HostPath)
+	}
+
+	// already inside the library — nothing to do
+	if roots.contains(filePath) {
+		return OrganizeItem{Title: entry.Title, Already: true}
+	}
+
+	res, err := organizeEntry(filePath, roots.library, roots.audiobook, roots.comics, cfg.Template, dryRun, canonicalOverride(entry))
+	if err != nil {
+		return OrganizeItem{Title: entry.Title, Err: err}
+	}
+
+	item := OrganizeItem{
+		Title:      entry.Title,
+		Placed:     res.Placed,
+		Dest:       displayDest(res.Dest, res.Placed),
+		Companions: displayCompanions(res.Companions),
+	}
+	if !dryRun {
+		if err := s.histRepo.UpdateStatusAndPath(ctx, entry.ID, entity.StatusCompleted, res.AbsDest); err != nil {
+			item.Warning = "couldn't update history: " + err.Error()
+		}
+	}
+	return item
+}
+
+// libraryRoots holds the configured destination roots with ~ expanded.
+// audiobook and comics are empty when not configured.
+type libraryRoots struct {
+	library, audiobook, comics string
+}
+
+func resolveRoots(cfg *entity.LibraryConfig) (libraryRoots, error) {
+	if cfg.LibraryPath == "" {
+		return libraryRoots{}, fmt.Errorf("library path is not configured")
+	}
+	return libraryRoots{
+		library:   expandHome(cfg.LibraryPath),
+		audiobook: expandHome(cfg.AudiobookPath),
+		comics:    expandHome(cfg.ComicsPath),
+	}, nil
+}
+
+// configured returns the roots that are set.
+func (r libraryRoots) configured() []string {
+	var out []string
+	for _, root := range []string{r.library, r.audiobook, r.comics} {
+		if root != "" {
+			out = append(out, root)
+		}
+	}
+	return out
+}
+
+// contains reports whether an absolute path is one of the roots or lies beneath
+// one. It compares whole path components, so /lib does not contain /library2.
+func (r libraryRoots) contains(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	for _, root := range r.configured() {
+		rel, err := filepath.Rel(absPath(root), path)
+		if err == nil && filepath.IsLocal(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsRelative reports whether a relative path, as recorded by older versions,
+// exists under one of the roots. Uncategorized items were recorded without their
+// "uncategorized" folder, so that is checked too.
+func (r libraryRoots) holdsRelative(path string) bool {
+	if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
+		return false
+	}
+	for _, root := range r.configured() {
+		for _, candidate := range []string{
+			filepath.Join(root, path),
+			filepath.Join(root, "uncategorized", path),
+		} {
+			if _, err := os.Stat(candidate); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// absPath makes path absolute, returning it unchanged if the working directory
+// can't be determined.
+func absPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return abs
 }
 
 // canonicalOverride builds a naming override from a history entry's confirmed
@@ -239,9 +355,8 @@ func pickRoot(src, libraryRoot, audiobookRoot, comicsRoot string) string {
 }
 
 // organizeFile moves a single file to the right place in the library.
-// Returns (relative-dest-path, "library"|"uncategorized", error). A complete
-// override drives naming instead of the file's embedded tags.
-func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRun bool, override *utils.BookMetadata) (string, string, error) {
+// A complete override drives naming instead of the file's embedded tags.
+func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRun bool, override *utils.BookMetadata) (placement, error) {
 	meta := override
 	if meta == nil || !utils.IsComplete(meta) {
 		m, err := utils.ReadMetadata(src)
@@ -277,19 +392,20 @@ func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryR
 		relPath = filepath.Base(destFile)
 	}
 
+	result := placement{dest: relPath, absDest: absPath(destFile), placed: placed}
 	if dryRun {
-		return relPath, placed, nil
+		return result, nil
 	}
 
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return "", "", fmt.Errorf("create directory: %w", err)
+		return placement{}, fmt.Errorf("create directory: %w", err)
 	}
 
 	if err := moveFile(src, destFile); err != nil {
-		return "", "", fmt.Errorf("move file: %w", err)
+		return placement{}, fmt.Errorf("move file: %w", err)
 	}
 
-	return relPath, placed, nil
+	return result, nil
 }
 
 // organizeEntry dispatches to organizeDir or organizeFile depending on what src is.
@@ -303,11 +419,11 @@ func organizeEntry(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dry
 	if info.IsDir() {
 		return organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
 	}
-	relPath, placed, err := organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
+	p, err := organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
 	if err != nil {
 		return organizeResult{}, err
 	}
-	return organizeResult{Dest: relPath, Placed: placed}, nil
+	return organizeResult{Dest: p.dest, AbsDest: p.absDest, Placed: p.placed}, nil
 }
 
 // organizeDir handles a folder of book files (audiobook chapters, comic series).
@@ -328,11 +444,11 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 	// Single file: unwrap it, placed flat by organizeFile. (No source cleanup,
 	// matching prior behavior.)
 	if len(files) == 1 {
-		relPath, placed, err := organizeFile(files[0], libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
+		p, err := organizeFile(files[0], libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
 		if err != nil {
 			return organizeResult{}, err
 		}
-		return organizeResult{Dest: relPath, Placed: placed}, nil
+		return organizeResult{Dest: p.dest, AbsDest: p.absDest, Placed: p.placed}, nil
 	}
 
 	srcName := filepath.Base(src)
@@ -353,17 +469,17 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 	placements := make(map[string]placement, len(order))
 	for _, r := range order {
 		group := byRoot[r]
-		var relPath, placed string
+		var p placement
 		var e error
 		if len(group) == 1 {
-			relPath, placed, e = organizeFile(group[0], libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
+			p, e = organizeFile(group[0], libraryRoot, audiobookRoot, comicsRoot, tmpl, dryRun, override)
 		} else {
-			relPath, placed, e = organizeFolderGroup(group, r, srcName, tmpl, dryRun, override)
+			p, e = organizeFolderGroup(group, r, srcName, tmpl, dryRun, override)
 		}
 		if e != nil {
 			return organizeResult{}, e
 		}
-		placements[r] = placement{dest: relPath, placed: placed}
+		placements[r] = p
 	}
 
 	if !dryRun {
@@ -385,7 +501,8 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 		}
 	}
 
-	res := organizeResult{Dest: placements[primary].dest, Placed: placements[primary].placed}
+	top := placements[primary]
+	res := organizeResult{Dest: top.dest, AbsDest: top.absDest, Placed: top.placed}
 	for _, r := range order {
 		if r == primary {
 			continue
@@ -399,7 +516,7 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 // folder under root, named from the group's best metadata (or the source folder
 // name when metadata is incomplete). It does not remove the source directory —
 // organizeDir does that once after all groups are moved.
-func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool, override *utils.BookMetadata) (string, string, error) {
+func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool, override *utils.BookMetadata) (placement, error) {
 	meta := override
 	if meta == nil || !utils.IsComplete(meta) {
 		meta = bestMetadata(files)
@@ -418,22 +535,24 @@ func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool
 
 	destDir = resolveConflictDir(destDir)
 
+	// absDest carries any _2 conflict suffix; the displayed relPath does not.
+	result := placement{dest: relPath, absDest: absPath(destDir), placed: placed}
 	if dryRun {
-		return relPath, placed, nil
+		return result, nil
 	}
 
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return "", "", fmt.Errorf("create directory: %w", err)
+		return placement{}, fmt.Errorf("create directory: %w", err)
 	}
 
 	for _, f := range files {
 		dst := filepath.Join(destDir, filepath.Base(f))
 		if err := moveFile(f, dst); err != nil {
-			return "", "", fmt.Errorf("move %s: %w", filepath.Base(f), err)
+			return placement{}, fmt.Errorf("move %s: %w", filepath.Base(f), err)
 		}
 	}
 
-	return relPath, placed, nil
+	return result, nil
 }
 
 // rootRank ranks destination roots for primary-group selection: a more specific

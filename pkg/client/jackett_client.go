@@ -56,12 +56,12 @@ func (c *JackettClient) RetrieveIndexers(ctx context.Context, provider *entity.P
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", redactError(err))
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactError(err))
 	}
 
 	defer resp.Body.Close()

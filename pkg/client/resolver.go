@@ -21,6 +21,9 @@ type ResolvedTorrent struct {
 // is actually a magnet link normally ... weird i know but :shrug:
 var errMagnetRedirect = errors.New("magnet redirect")
 
+// maxRedirects matches net/http's default limit.
+const maxRedirects = 10
+
 func Resolve(ctx context.Context, baseClient *http.Client, link string) (*ResolvedTorrent, error) {
 	link = strings.TrimSpace(link)
 
@@ -44,13 +47,17 @@ func Resolve(ctx context.Context, baseClient *http.Client, link string) (*Resolv
 			redirectedMagnet = req.URL.String()
 			return errMagnetRedirect
 		}
+		// setting CheckRedirect turns off net/http's own limit, so keep it here
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
 		return nil
 	}
 
 	// once magnet link is retrieved we're good to fetch
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", redactError(err))
 	}
 
 	// make the request to get the magnet or the torrent file
@@ -62,7 +69,7 @@ func Resolve(ctx context.Context, baseClient *http.Client, link string) (*Resolv
 				Magnet: redirectedMagnet,
 			}, nil
 		}
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -73,7 +80,7 @@ func Resolve(ctx context.Context, baseClient *http.Client, link string) (*Resolv
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
+		return nil, fmt.Errorf("read response body: %w", redactError(err))
 	}
 
 	if len(body) == 0 {

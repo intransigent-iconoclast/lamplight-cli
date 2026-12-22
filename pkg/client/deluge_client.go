@@ -99,13 +99,13 @@ func (c *DelugeClient) Remove(ctx context.Context, hash string, deleteData bool)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, buildDelugeUrl(*c.clientDetails), bytes.NewBuffer(bodyBytes))
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return fmt.Errorf("create request: %w", redactError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("request failed: %w", err)
+		return fmt.Errorf("request failed: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -135,13 +135,13 @@ func (c *DelugeClient) GetTorrentStatus(ctx context.Context, hash string) (*Torr
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, buildDelugeUrl(*c.clientDetails), bytes.NewBuffer(bodyBytes))
 	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", redactError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
+		return nil, fmt.Errorf("request failed: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -177,13 +177,13 @@ func (c *DelugeClient) sendRPC(ctx context.Context, payload any) (string, error)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, buildDelugeUrl(*c.clientDetails), bytes.NewBuffer(bodyBytes))
 	if err != nil {
-		return "", fmt.Errorf("create rpc request: %w", err)
+		return "", fmt.Errorf("create rpc request: %w", redactError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("rpc request failed: %w", err)
+		return "", fmt.Errorf("rpc request failed: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -219,14 +219,14 @@ func (c *DelugeClient) Authenticate(ctx context.Context) error {
 		bytes.NewBuffer(bodyBytes),
 	)
 	if err != nil {
-		return fmt.Errorf("create auth request: %w", err)
+		return fmt.Errorf("create auth request: %w", redactError(err))
 	}
 
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("auth request failed: %w", err)
+		return fmt.Errorf("auth request failed: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 

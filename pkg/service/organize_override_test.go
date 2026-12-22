@@ -19,11 +19,11 @@ func TestOrganizeFile_CanonicalOverride_WinsOverEmbeddedTags(t *testing.T) {
 	src := makeOrganizeMP3InDir(t, t.TempDir(), "book.mp3", "A Trade of Blood- Intro", "Robert Jackson Bennett", "2026")
 
 	override := &utils.BookMetadata{Title: "A Trade of Blood", Author: "Robert Jackson Bennett", Year: "2026"}
-	relPath, placed, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, override)
+	got, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, override)
 	require.NoError(t, err)
 
-	assert.Equal(t, "library", placed)
-	assert.Equal(t, filepath.Join("Robert Jackson Bennett", "A Trade of Blood (2026).mp3"), relPath)
+	assert.Equal(t, "library", got.placed)
+	assert.Equal(t, filepath.Join("Robert Jackson Bennett", "A Trade of Blood (2026).mp3"), got.dest)
 	_, statErr := os.Stat(filepath.Join(libraryRoot, "Robert Jackson Bennett", "A Trade of Blood (2026).mp3"))
 	assert.NoError(t, statErr)
 	// the garbled embedded title must NOT have been used
@@ -36,9 +36,9 @@ func TestOrganizeFile_NoOverride_UsesEmbeddedTags(t *testing.T) {
 	libraryRoot := t.TempDir()
 	src := makeOrganizeMP3InDir(t, t.TempDir(), "book.mp3", "Scion", "Author Name", "2025")
 
-	relPath, _, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
+	got, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, nil)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("Author Name", "Scion (2025).mp3"), relPath)
+	assert.Equal(t, filepath.Join("Author Name", "Scion (2025).mp3"), got.dest)
 }
 
 // An incomplete override (no author) falls back to embedded tags rather than
@@ -48,9 +48,9 @@ func TestOrganizeFile_IncompleteOverride_FallsBackToTags(t *testing.T) {
 	src := makeOrganizeMP3InDir(t, t.TempDir(), "book.mp3", "Scion", "Author Name", "2025")
 
 	override := &utils.BookMetadata{Title: "Scion Canonical"} // no author → incomplete
-	relPath, _, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, override)
+	got, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, override)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("Author Name", "Scion (2025).mp3"), relPath)
+	assert.Equal(t, filepath.Join("Author Name", "Scion (2025).mp3"), got.dest)
 }
 
 // The multi-file split still applies the canonical override to the named folder.

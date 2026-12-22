@@ -36,3 +36,18 @@ func TestTranslatePath_NestedPath(t *testing.T) {
 	assert.Equal(t, "/mnt/media/incomplete/Author/Book Title (2020)/book.epub",
 		TranslatePath("/data/incomplete/Author/Book Title (2020)/book.epub", "/data/incomplete", "/mnt/media/incomplete"))
 }
+
+func TestTranslatePath_RespectsPathBoundaries(t *testing.T) {
+	assert.Equal(t, "/data2/book.epub", TranslatePath("/data2/book.epub", "/data", "/mnt"))
+	assert.Equal(t, "/data2/book.epub", TranslatePath("/data2/book.epub", "/data/", "/mnt/"))
+}
+
+func TestTranslatePath_TrailingSlashes(t *testing.T) {
+	for _, deluge := range []string{"/data", "/data/"} {
+		for _, host := range []string{"/mnt", "/mnt/"} {
+			assert.Equal(t, "/mnt/a/book.epub", TranslatePath("/data/a/book.epub", deluge, host))
+		}
+	}
+	assert.Equal(t, "/mnt/book.epub", TranslatePath("/book.epub", "/", "/mnt"))
+	assert.Equal(t, "/book.epub", TranslatePath("/data/book.epub", "/data", "/"))
+}
