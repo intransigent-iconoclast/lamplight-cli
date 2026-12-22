@@ -4,11 +4,22 @@ import "strings"
 
 // TranslatePath replaces a container path prefix with the real host path. Used
 // when a download client (e.g. Deluge in Docker) reports file paths from inside
-// its container that differ from the host filesystem. Returns path unchanged when
-// no translation is configured or the prefix does not match.
+// its container that differ from the host filesystem. The prefix must match whole
+// path components, so /data does not match /data2; trailing slashes on either
+// setting don't matter. Returns path unchanged when no translation is configured
+// or the prefix does not match.
 func TranslatePath(path, delugePath, hostPath string) string {
-	if delugePath == "" || hostPath == "" || !strings.HasPrefix(path, delugePath) {
+	if delugePath == "" || hostPath == "" {
 		return path
 	}
-	return hostPath + path[len(delugePath):]
+	rest, ok := strings.CutPrefix(path, strings.TrimRight(delugePath, "/"))
+	switch {
+	case !ok:
+		return path
+	case rest == "":
+		return hostPath
+	case rest[0] != '/':
+		return path
+	}
+	return strings.TrimRight(hostPath, `/\`) + rest
 }

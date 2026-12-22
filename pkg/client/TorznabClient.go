@@ -30,7 +30,7 @@ func (client *TorznabClient) Fetch(ctx context.Context, query utils.TorznabQuery
 
 	u, err := url.Parse(indexer.BaseURL)
 	if err != nil {
-		return "", fmt.Errorf("invalid base URL %q: %w", indexer.BaseURL, err)
+		return "", fmt.Errorf("invalid base URL: %w", redactError(err))
 	}
 
 	// so raw
@@ -39,12 +39,12 @@ func (client *TorznabClient) Fetch(ctx context.Context, query utils.TorznabQuery
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
+		return "", fmt.Errorf("create request: %w", redactError(err))
 	}
 
 	resp, err := client.Client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("perform request: %w", err)
+		return "", fmt.Errorf("perform request: %w", redactError(err))
 	}
 	defer resp.Body.Close()
 
@@ -54,7 +54,7 @@ func (client *TorznabClient) Fetch(ctx context.Context, query utils.TorznabQuery
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("read response body: %w", err)
+		return "", fmt.Errorf("read response body: %w", redactError(err))
 	}
 
 	return string(bodyBytes), nil
