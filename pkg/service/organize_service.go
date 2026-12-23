@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,6 +56,9 @@ var comicExtensions = map[string]bool{
 func IsBookFile(path string) bool {
 	return bookExtensions[strings.ToLower(filepath.Ext(path))]
 }
+
+// ErrNoBookFiles says that a download holds no file of a known kind.
+var ErrNoBookFiles = errors.New("no book files found inside")
 
 // OrganizeService moves completed downloads into the configured library. It holds
 // no presentation logic — callers render OrganizeReport / OrganizeItem as they like.
@@ -125,7 +129,9 @@ func (s *OrganizeService) OrganizeCompleted(ctx context.Context, cfg *entity.Lib
 	}
 
 	for _, entry := range completed {
-		item := s.organizeHistoryEntry(ctx, entry, cfg, roots, dryRun)
+		item := s.fileHistoryEntry(ctx, entry, cfg, roots, func(src string, roots libraryRoots, entry entity.DownloadHistory) (organizeResult, error) {
+			return organizeEntry(src, roots.library, roots.audiobook, roots.comics, cfg.Template, dryRun, canonicalOverride(entry))
+		}, dryRun)
 		switch {
 		case item.Err != nil:
 			report.Skipped++
@@ -146,6 +152,15 @@ func (s *OrganizeService) OrganizeCompleted(ctx context.Context, cfg *entity.Lib
 // file path, returns an error; a failure to file it is reported on the item's Err,
 // as in OrganizeCompleted.
 func (s *OrganizeService) OrganizeByID(ctx context.Context, id uint, cfg *entity.LibraryConfig, dryRun bool) (*OrganizeItem, error) {
+	return s.byID(ctx, id, cfg, func(src string, roots libraryRoots, entry entity.DownloadHistory) (organizeResult, error) {
+		return organizeEntry(src, roots.library, roots.audiobook, roots.comics, cfg.Template, dryRun, canonicalOverride(entry))
+	}, dryRun)
+}
+
+// fileFunc puts one download into the library.
+type fileFunc func(src string, roots libraryRoots, entry entity.DownloadHistory) (organizeResult, error)
+
+func (s *OrganizeService) byID(ctx context.Context, id uint, cfg *entity.LibraryConfig, file fileFunc, dryRun bool) (*OrganizeItem, error) {
 	roots, err := resolveRoots(cfg)
 	if err != nil {
 		return nil, err
@@ -160,13 +175,13 @@ func (s *OrganizeService) OrganizeByID(ctx context.Context, id uint, cfg *entity
 	if entry.FilePath == "" {
 		return nil, fmt.Errorf("history entry %d has no file path", id)
 	}
-	item := s.organizeHistoryEntry(ctx, *entry, cfg, roots, dryRun)
+	item := s.fileHistoryEntry(ctx, *entry, cfg, roots, file, dryRun)
 	return &item, nil
 }
 
-// organizeHistoryEntry files one completed history entry and records its new
+// fileHistoryEntry files one completed history entry and records its new
 // absolute location.
-func (s *OrganizeService) organizeHistoryEntry(ctx context.Context, entry entity.DownloadHistory, cfg *entity.LibraryConfig, roots libraryRoots, dryRun bool) OrganizeItem {
+func (s *OrganizeService) fileHistoryEntry(ctx context.Context, entry entity.DownloadHistory, cfg *entity.LibraryConfig, roots libraryRoots, file fileFunc, dryRun bool) OrganizeItem {
 	// Older versions recorded the destination relative to its library root.
 	if roots.holdsRelative(entry.FilePath) {
 		return OrganizeItem{Title: entry.Title, Already: true}
@@ -182,7 +197,7 @@ func (s *OrganizeService) organizeHistoryEntry(ctx context.Context, entry entity
 		return OrganizeItem{Title: entry.Title, Already: true}
 	}
 
-	res, err := organizeEntry(filePath, roots.library, roots.audiobook, roots.comics, cfg.Template, dryRun, canonicalOverride(entry))
+	res, err := file(filePath, roots, entry)
 	if err != nil {
 		return OrganizeItem{Title: entry.Title, Err: err}
 	}
@@ -438,7 +453,7 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 		return organizeResult{}, fmt.Errorf("scan directory: %w", err)
 	}
 	if len(files) == 0 {
-		return organizeResult{}, fmt.Errorf("no book files found inside")
+		return organizeResult{}, ErrNoBookFiles
 	}
 
 	// Single file: unwrap it, placed flat by organizeFile. (No source cleanup,
@@ -453,16 +468,7 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 
 	srcName := filepath.Base(src)
 
-	// Group the files by the library root each one belongs in.
-	var order []string
-	byRoot := map[string][]string{}
-	for _, f := range files {
-		r := pickRoot(f, libraryRoot, audiobookRoot, comicsRoot)
-		if _, seen := byRoot[r]; !seen {
-			order = append(order, r)
-		}
-		byRoot[r] = append(byRoot[r], f)
-	}
+	order, byRoot := groupByRoot(files, libraryRoot, audiobookRoot, comicsRoot)
 
 	// Organize each group independently: a lone file lands flat, several move
 	// together into one folder.
@@ -488,8 +494,25 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 		_ = os.RemoveAll(src)
 	}
 
-	// Primary = the group with the most files; ties go to the more specific
-	// library (audiobook, then comics, then the general library).
+	return summarize(order, byRoot, placements, audiobookRoot, comicsRoot), nil
+}
+
+// groupByRoot sorts files by the library root each one belongs in.
+func groupByRoot(files []string, libraryRoot, audiobookRoot, comicsRoot string) (order []string, byRoot map[string][]string) {
+	byRoot = map[string][]string{}
+	for _, f := range files {
+		r := pickRoot(f, libraryRoot, audiobookRoot, comicsRoot)
+		if _, seen := byRoot[r]; !seen {
+			order = append(order, r)
+		}
+		byRoot[r] = append(byRoot[r], f)
+	}
+	return order, byRoot
+}
+
+// summarize picks the primary placement: the group with the most files; ties go to the
+// more specific library (audiobook, then comics, then the general library).
+func summarize(order []string, byRoot map[string][]string, placements map[string]placement, audiobookRoot, comicsRoot string) organizeResult {
 	primary := order[0]
 	for _, r := range order[1:] {
 		switch {
@@ -509,7 +532,7 @@ func organizeDir(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRu
 		}
 		res.Companions = append(res.Companions, placements[r])
 	}
-	return res, nil
+	return res
 }
 
 // organizeFolderGroup moves a group of same-destination files together into one
@@ -545,14 +568,48 @@ func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool
 		return placement{}, fmt.Errorf("create directory: %w", err)
 	}
 
-	for _, f := range files {
-		dst := filepath.Join(destDir, filepath.Base(f))
-		if err := moveFile(f, dst); err != nil {
-			return placement{}, fmt.Errorf("move %s: %w", filepath.Base(f), err)
+	for i, name := range namesInFolder(files) {
+		dst := filepath.Join(destDir, name)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return result, fmt.Errorf("create directory: %w", err)
+		}
+		if err := moveFile(files[i], dst); err != nil {
+			return result, fmt.Errorf("move %s: %w", filepath.Base(files[i]), err)
 		}
 	}
 
 	return result, nil
+}
+
+// namesInFolder gives each file its name in the shared folder: its own, or with its
+// subfolders when two would get the same, as in "CD1/01.mp3" and "CD2/01.mp3".
+func namesInFolder(files []string) []string {
+	names := make([]string, len(files))
+	seen := map[string]bool{}
+	clash := false
+	for i, f := range files {
+		names[i] = filepath.Base(f)
+		key := strings.ToLower(names[i]) // some disks don't tell A from a
+		clash = clash || seen[key]
+		seen[key] = true
+	}
+	if !clash {
+		return names
+	}
+	shared := filepath.Dir(files[0])
+	for _, f := range files {
+		for {
+			rel, err := filepath.Rel(shared, f)
+			if err == nil && filepath.IsLocal(rel) {
+				break
+			}
+			shared = filepath.Dir(shared)
+		}
+	}
+	for i, f := range files {
+		names[i], _ = filepath.Rel(shared, f)
+	}
+	return names
 }
 
 // rootRank ranks destination roots for primary-group selection: a more specific
@@ -592,34 +649,39 @@ func bestMetadata(files []string) *utils.BookMetadata {
 	return meta
 }
 
+// taken reports whether something is at path. When that can't be told it says no: using
+// the path then fails with the real reason.
+func taken(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
 // resolveConflict appends _2, _3, … to the stem if the path already exists.
 func resolveConflict(path string) string {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if !taken(path) {
 		return path
 	}
 	ext := filepath.Ext(path)
 	stem := strings.TrimSuffix(path, ext)
-	for i := 2; i < 100; i++ {
+	for i := 2; ; i++ {
 		candidate := fmt.Sprintf("%s_%d%s", stem, i, ext)
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+		if !taken(candidate) {
 			return candidate
 		}
 	}
-	return path
 }
 
 // resolveConflictDir appends _2, _3, … to the directory name if it already exists.
 func resolveConflictDir(path string) string {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if !taken(path) {
 		return path
 	}
-	for i := 2; i < 100; i++ {
+	for i := 2; ; i++ {
 		candidate := fmt.Sprintf("%s_%d", path, i)
-		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+		if !taken(candidate) {
 			return candidate
 		}
 	}
-	return path
 }
 
 // moveFile tries os.Rename first (fast, same-device), falls back to copy+delete.

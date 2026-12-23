@@ -18,8 +18,16 @@ type BookMetadata struct {
 	Year      string
 	Publisher string
 	ISBN      string
+	Album     string // the whole audiobook, where Title is often one chapter
 	Format    string // epub, pdf, mobi, mp3, m4b, azw3, cbz, cbr …
 }
+
+// The most that is read of one part of a file.
+const (
+	maxText  = 64 << 10
+	maxOPF   = 8 << 20
+	maxCover = 20 << 20
+)
 
 // ReadMetadata reads metadata from a book file.
 // Falls back to filename parsing if deep reading isn't supported or fails.
@@ -78,10 +86,10 @@ type epubContainer struct {
 
 // OPF package metadata (Dublin Core subset we care about)
 type opfMetadata struct {
-	Titles      []string   `xml:"metadata>title"`
-	Creators    []string   `xml:"metadata>creator"`
-	Dates       []string   `xml:"metadata>date"`
-	Publishers  []string   `xml:"metadata>publisher"`
+	Titles      []string `xml:"metadata>title"`
+	Creators    []string `xml:"metadata>creator"`
+	Dates       []string `xml:"metadata>date"`
+	Publishers  []string `xml:"metadata>publisher"`
 	Identifiers []struct {
 		Scheme string `xml:"scheme,attr"`
 		Value  string `xml:",chardata"`
@@ -101,7 +109,6 @@ func readEPUB(path string, meta *BookMetadata) error {
 		return err
 	}
 
-	// read + parse the OPF
 	opfFile := zipFind(r, opfPath)
 	if opfFile == nil {
 		return nil
@@ -111,12 +118,25 @@ func readEPUB(path string, meta *BookMetadata) error {
 		return err
 	}
 	defer rc.Close()
+	return readOPF(rc, meta)
+}
 
-	data, err := io.ReadAll(rc)
+// ReadOPF reads the details from an .opf file, as Calibre and others keep beside a book.
+func ReadOPF(path string) (*BookMetadata, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	meta := &BookMetadata{}
+	return meta, readOPF(f, meta)
+}
+
+func readOPF(r io.Reader, meta *BookMetadata) error {
+	data, err := io.ReadAll(io.LimitReader(r, maxOPF))
 	if err != nil {
 		return err
 	}
-
 	var pkg opfMetadata
 	if err := xml.Unmarshal(data, &pkg); err != nil {
 		return err
@@ -190,55 +210,23 @@ func readID3v2(path string, meta *BookMetadata) error {
 	}
 	defer f.Close()
 
-	header := make([]byte, 10)
-	if _, err := io.ReadFull(f, header); err != nil {
-		return err
-	}
-	if string(header[0:3]) != "ID3" {
-		return nil // no ID3v2 tag
-	}
-
-	majorVer := header[3]
-	// total tag size is syncsafe encoded
-	tagSize := id3SyncsafeInt(header[6:10])
-
-	tagData := make([]byte, tagSize)
-	if _, err := io.ReadFull(f, tagData); err != nil {
-		return err
-	}
-
-	// walk frames
-	pos := 0
-	for pos+10 < len(tagData) {
-		frameID := string(tagData[pos : pos+4])
-		if frameID == "\x00\x00\x00\x00" {
-			break
+	return id3Frames(f, func(id string, body *io.SectionReader) error {
+		switch id {
+		case "TIT2", "TALB", "TPE1", "TPE2", "TYER", "TDRC", "TPUB":
+		default:
+			return nil
 		}
-
-		var frameSize int
-		if majorVer >= 4 {
-			frameSize = int(id3SyncsafeInt(tagData[pos+4 : pos+8]))
-		} else {
-			frameSize = int(binary.BigEndian.Uint32(tagData[pos+4 : pos+8]))
+		frame, err := io.ReadAll(io.LimitReader(body, maxText))
+		if err != nil || len(frame) < 2 {
+			return err
 		}
-		pos += 10
-
-		if frameSize <= 0 || pos+frameSize > len(tagData) {
-			break
-		}
-
-		frameBody := tagData[pos : pos+frameSize]
-		pos += frameSize
-
 		// text frames: first byte is encoding
-		if len(frameBody) < 2 {
-			continue
-		}
-		text := id3DecodeText(frameBody[0], frameBody[1:])
-
-		switch frameID {
+		text := id3DecodeText(frame[0], frame[1:])
+		switch id {
 		case "TIT2":
 			meta.Title = text
+		case "TALB":
+			meta.Album = text
 		case "TPE1", "TPE2":
 			if meta.Author == "" {
 				meta.Author = text
@@ -250,8 +238,48 @@ func readID3v2(path string, meta *BookMetadata) error {
 		case "TPUB":
 			meta.Publisher = text
 		}
-	}
+		return nil
+	})
+}
 
+// id3Frames calls each for every frame of an ID3v2.3 or 2.4 tag. Nothing is read
+// beyond the frame headers, so what a damaged header claims costs no memory.
+func id3Frames(f *os.File, each func(id string, body *io.SectionReader) error) error {
+	header := make([]byte, 10)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return err
+	}
+	if string(header[0:3]) != "ID3" {
+		return nil // no ID3v2 tag
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	// total tag size is syncsafe encoded
+	end := min(10+int64(id3SyncsafeInt(header[6:10])), info.Size())
+
+	for pos := int64(10); pos+10 < end; {
+		frame := make([]byte, 10)
+		if _, err := f.ReadAt(frame, pos); err != nil {
+			return err
+		}
+		if frame[0] == 0 {
+			break // padding
+		}
+		size := int64(binary.BigEndian.Uint32(frame[4:8]))
+		if header[3] >= 4 {
+			size = int64(id3SyncsafeInt(frame[4:8]))
+		}
+		pos += 10
+		if size <= 0 || pos+size > end {
+			break
+		}
+		if err := each(string(frame[:4]), io.NewSectionReader(f, pos, size)); err != nil {
+			return err
+		}
+		pos += size
+	}
 	return nil
 }
 
@@ -308,7 +336,8 @@ func decodeUTF16(data []byte, bigEndian bool) string {
 }
 
 // --- M4B (MP4 atoms) ---
-// Parses just enough of the iTunes metadata atoms to get title/artist/year.
+// Finds the iTunes metadata atoms (moov/udta/meta/ilst) by their sizes. The audio,
+// often hundreds of megabytes, is skipped without being read.
 
 func readM4B(path string, meta *BookMetadata) error {
 	f, err := os.Open(path)
@@ -317,58 +346,106 @@ func readM4B(path string, meta *BookMetadata) error {
 	}
 	defer f.Close()
 
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return err
-	}
-
-	// look for ©nam (title), ©ART (artist), ©day (year), aART (album artist)
-	tags := map[string]*string{
+	var albumArtist string
+	fields := map[string]*string{
 		"\xa9nam": &meta.Title,
+		"\xa9alb": &meta.Album,
 		"\xa9ART": &meta.Author,
-		"aART":    &meta.Author, // album artist, fallback
+		"aART":    &albumArtist,
 		"\xa9day": &meta.Year,
 	}
-
-	for tag, dest := range tags {
-		if *dest != "" {
-			continue
+	err = m4bItems(f, func(tag string, value *io.SectionReader) error {
+		field := fields[tag]
+		if field == nil || *field != "" {
+			return nil
 		}
-		idx := strings.Index(string(data), tag)
-		if idx < 0 {
-			continue
-		}
-		// atom layout: [parent_size:4][tag:4] → rest starts here
-		//   [data_atom_size:4]["data":4][flags:4][locale:4][value...]
-		rest := data[idx+4:]
-		dataIdx := strings.Index(string(rest[:min(256, len(rest))]), "data")
-		if dataIdx < 4 {
-			// need at least 4 bytes before "data" for the size field
-			continue
-		}
-		// the 4 bytes BEFORE "data" are the data atom's size
-		atomSize := int(binary.BigEndian.Uint32(rest[dataIdx-4 : dataIdx]))
-		atomStart := dataIdx - 4
-		valStart := dataIdx + 4 + 4 + 4 // skip "data" + flags + locale
-		valEnd := atomStart + atomSize
-		if valStart >= len(rest) || valEnd > len(rest) || valEnd <= valStart {
-			continue
-		}
-		*dest = strings.TrimSpace(string(rest[valStart:valEnd]))
+		text, err := io.ReadAll(io.LimitReader(value, maxText))
+		*field = strings.TrimSpace(string(text))
+		return err
+	})
+	if meta.Author == "" {
+		meta.Author = albumArtist
 	}
-
 	if meta.Year != "" {
 		meta.Year = extractYear(meta.Year)
 	}
-
-	return nil
+	return err
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
+type atom struct {
+	tag        string
+	start, end int64 // of what is inside
+}
+
+// atoms lists the atoms between start and end, from their headers alone.
+func atoms(f *os.File, start, end int64) ([]atom, error) {
+	var out []atom
+	for start+8 <= end && len(out) < 10_000 {
+		header := make([]byte, 16)
+		if n, err := f.ReadAt(header, start); err != nil && n < 8 {
+			return out, err
+		}
+		size, inside := int64(binary.BigEndian.Uint32(header)), int64(8)
+		switch size {
+		case 0: // up to the end
+			size = end - start
+		case 1: // a 64-bit size follows
+			size, inside = int64(binary.BigEndian.Uint64(header[8:])), 16
+		}
+		if size < inside || size > end-start {
+			break // damaged
+		}
+		out = append(out, atom{string(header[4:8]), start + inside, start + size})
+		start += size
 	}
-	return b
+	return out, nil
+}
+
+// m4bItems calls each with the value of every iTunes metadata item.
+func m4bItems(f *os.File, each func(tag string, value *io.SectionReader) error) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	start, end := int64(0), info.Size()
+	for _, tag := range []string{"moov", "udta", "meta", "ilst"} {
+		found, err := atoms(f, start, end)
+		if err != nil {
+			return err
+		}
+		for _, a := range found {
+			if a.tag == tag {
+				start, end = a.start, a.end
+				if tag == "meta" {
+					start += 4 // version and flags
+				}
+				break
+			}
+		}
+	}
+	items, err := atoms(f, start, end)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if item.tag == "mdat" || item.tag == "moov" {
+			continue
+		}
+		parts, err := atoms(f, item.start, item.end)
+		if err != nil {
+			continue // not an item
+		}
+		for _, p := range parts {
+			// a value starts with its type and locale, 4 bytes each
+			if p.tag == "data" && p.end-p.start > 8 {
+				if err := each(item.tag, io.NewSectionReader(f, p.start+8, p.end-p.start-8)); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // --- filename fallback ---
