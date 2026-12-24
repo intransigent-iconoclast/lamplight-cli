@@ -397,6 +397,11 @@ func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryR
 		placed = "uncategorized"
 	}
 
+	// Players take all audio in a folder for one book, so another version gets its own.
+	if placed == "library" && audioExtensions[ext] && bookFolder(tmpl) != tmpl && holdsAudio(destDir) {
+		destDir = resolveConflictDir(destDir)
+	}
+
 	destFile := filepath.Join(destDir, filepath.Base(relPath))
 	destFile = resolveConflict(destFile)
 
@@ -547,7 +552,7 @@ func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool
 
 	var destDir, relPath, placed string
 	if utils.IsComplete(meta) {
-		relPath = utils.ApplyTemplate(tmpl, meta)
+		relPath = utils.ApplyTemplate(bookFolder(tmpl), meta)
 		destDir = filepath.Join(root, relPath)
 		placed = "library"
 	} else {
@@ -579,6 +584,27 @@ func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool
 	}
 
 	return result, nil
+}
+
+// bookFolder is the part of a template that names the folder of one book: "{author}/{title}"
+// in "{author}/{title}/{title} - {author}". A template without such a folder, as in
+// "{author}/{title}", names the folder as a whole when a book has several files.
+func bookFolder(tmpl string) string {
+	if dir := filepath.Dir(tmpl); strings.Contains(dir, "{title}") {
+		return dir
+	}
+	return tmpl
+}
+
+// holdsAudio reports whether an audio file is directly in dir.
+func holdsAudio(dir string) bool {
+	entries, _ := os.ReadDir(dir) // a folder that isn't there holds none
+	for _, e := range entries {
+		if !e.IsDir() && audioExtensions[strings.ToLower(filepath.Ext(e.Name()))] {
+			return true
+		}
+	}
+	return false
 }
 
 // namesInFolder gives each file its name in the shared folder: its own, or with its
