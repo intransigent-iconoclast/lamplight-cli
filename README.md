@@ -249,6 +249,8 @@ Everything else ends up in:
                                 02 - Chapter Two.mp3
 ```
 
+If the template has a folder for each book, as in `{author}/{title}/{title} - {author}`, the files go right into that folder. Another audio version of the same book gets its own folder (`<title>_2`), because audiobook players treat all audio in a folder as one book.
+
 If a filename already exists, lamplight appends `_2`, `_3`, etc. rather than overwriting.
 
 **Metadata sources**, in order of preference:
