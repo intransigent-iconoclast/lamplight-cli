@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -30,12 +31,13 @@ func TestCopyByID_FolderForEachBook(t *testing.T) {
 		item, err := f.svc.CopyByID(context.Background(), id, f.cfg)
 		require.NoError(t, err)
 		require.NoError(t, item.Err)
-		assert.FileExists(t, filepath.Join(f.storedPath(t, id), map[bool]string{true: "", false: names[0]}[len(names) == 1]))
+		_, err = os.Stat(f.storedPath(t, id))
+		assert.NoError(t, err)
 	}
 	book := "Octavia E. Butler/Kindred"
 
 	file("01.mp3", "02.mp3", "booklet.pdf")
-	assert.Equal(t, []string{book + "/01.mp3", book + "/02.mp3"}, tree(t, f.cfg.AudiobookPath))
+	assert.Equal(t, []string{book + "/Kindred - Octavia E. Butler - 01.mp3", book + "/Kindred - Octavia E. Butler - 02.mp3"}, tree(t, f.cfg.AudiobookPath))
 	assert.Equal(t, []string{book + "/Kindred - Octavia E. Butler.pdf"}, tree(t, f.cfg.LibraryPath))
 
 	file("x.epub") // another format of an ebook goes with it
@@ -43,7 +45,7 @@ func TestCopyByID_FolderForEachBook(t *testing.T) {
 
 	file("x.m4b")
 	file("y.m4b")
-	assert.Equal(t, []string{book + "/01.mp3", book + "/02.mp3",
+	assert.Equal(t, []string{book + "/Kindred - Octavia E. Butler - 01.mp3", book + "/Kindred - Octavia E. Butler - 02.mp3",
 		book + "_2/Kindred - Octavia E. Butler.m4b", book + "_3/Kindred - Octavia E. Butler.m4b"}, tree(t, f.cfg.AudiobookPath))
 }
 

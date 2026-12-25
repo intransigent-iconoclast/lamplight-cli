@@ -41,16 +41,15 @@ func TestOrganizeFile_NoOverride_UsesEmbeddedTags(t *testing.T) {
 	assert.Equal(t, filepath.Join("Author Name", "Scion (2025).mp3"), got.dest)
 }
 
-// An incomplete override (no author) falls back to embedded tags rather than
-// producing a broken name.
-func TestOrganizeFile_IncompleteOverride_FallsBackToTags(t *testing.T) {
+// An override without an author keeps its title and takes only the author from the tags.
+func TestOrganizeFile_OverrideWithoutAuthor_KeepsItsTitle(t *testing.T) {
 	libraryRoot := t.TempDir()
 	src := makeOrganizeMP3InDir(t, t.TempDir(), "book.mp3", "Scion", "Author Name", "2025")
 
-	override := &utils.BookMetadata{Title: "Scion Canonical"} // no author → incomplete
+	override := &utils.BookMetadata{Title: "Scion Canonical"}
 	got, err := organizeFile(src, libraryRoot, "", "", "{author}/{title} ({year})", false, override)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("Author Name", "Scion (2025).mp3"), got.dest)
+	assert.Equal(t, filepath.Join("Author Name", "Scion Canonical (Unknown).mp3"), got.dest)
 }
 
 // The multi-file split still applies the canonical override to the named folder.
@@ -67,7 +66,7 @@ func TestOrganizeDir_CanonicalOverride_NamesFolder(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, filepath.Join("Robert Jackson Bennett", "A Trade of Blood (2026)"), res.Dest)
-	_, statErr := os.Stat(filepath.Join(audiobookRoot, "Robert Jackson Bennett", "A Trade of Blood (2026)", "01.mp3"))
+	_, statErr := os.Stat(filepath.Join(audiobookRoot, "Robert Jackson Bennett", "A Trade of Blood (2026)", "A Trade of Blood (2026) - 01.mp3"))
 	assert.NoError(t, statErr)
 }
 

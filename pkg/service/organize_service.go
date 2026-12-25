@@ -370,16 +370,9 @@ func pickRoot(src, libraryRoot, audiobookRoot, comicsRoot string) string {
 }
 
 // organizeFile moves a single file to the right place in the library.
-// A complete override drives naming instead of the file's embedded tags.
+// An override drives naming instead of the file's embedded tags.
 func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRun bool, override *utils.BookMetadata) (placement, error) {
-	meta := override
-	if meta == nil || !utils.IsComplete(meta) {
-		m, err := utils.ReadMetadata(src)
-		if err != nil {
-			_ = err // non-fatal — fall back to uncategorized
-		}
-		meta = m
-	}
+	meta, known := identity([]string{src}, override)
 
 	ext := strings.ToLower(filepath.Ext(src))
 	root := pickRoot(src, libraryRoot, audiobookRoot, comicsRoot)
@@ -387,7 +380,7 @@ func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryR
 	var destDir, relPath string
 	var placed string
 
-	if utils.IsComplete(meta) {
+	if known {
 		relPath = utils.ApplyTemplate(tmpl, meta) + ext
 		destDir = filepath.Join(root, filepath.Dir(relPath))
 		placed = "library"
@@ -429,7 +422,7 @@ func organizeFile(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryR
 }
 
 // organizeEntry dispatches to organizeDir or organizeFile depending on what src is.
-// override, when complete, is the confirmed canonical work identity (from the
+// override, when given, is the confirmed canonical work identity (from the
 // lookup-first flow) and drives naming instead of embedded file tags.
 func organizeEntry(src, libraryRoot, audiobookRoot, comicsRoot, tmpl string, dryRun bool, override *utils.BookMetadata) (organizeResult, error) {
 	info, err := os.Stat(src)
@@ -541,17 +534,18 @@ func summarize(order []string, byRoot map[string][]string, placements map[string
 }
 
 // organizeFolderGroup moves a group of same-destination files together into one
-// folder under root, named from the group's best metadata (or the source folder
-// name when metadata is incomplete). It does not remove the source directory —
+// folder under root, named from the override or the group's best metadata (or the source
+// folder name when metadata is incomplete). With an override the files are named too. It does not remove the source directory —
 // organizeDir does that once after all groups are moved.
 func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool, override *utils.BookMetadata) (placement, error) {
-	meta := override
-	if meta == nil || !utils.IsComplete(meta) {
-		meta = bestMetadata(files)
+	meta, known := identity(files, override)
+	names := namesInFolder(files)
+	if override != nil && known {
+		names = namesForBook(files, filepath.Base(utils.ApplyTemplate(tmpl, meta)))
 	}
 
 	var destDir, relPath, placed string
-	if utils.IsComplete(meta) {
+	if known {
 		relPath = utils.ApplyTemplate(bookFolder(tmpl), meta)
 		destDir = filepath.Join(root, relPath)
 		placed = "library"
@@ -573,7 +567,7 @@ func organizeFolderGroup(files []string, root, srcName, tmpl string, dryRun bool
 		return placement{}, fmt.Errorf("create directory: %w", err)
 	}
 
-	for i, name := range namesInFolder(files) {
+	for i, name := range names {
 		dst := filepath.Join(destDir, name)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return result, fmt.Errorf("create directory: %w", err)
