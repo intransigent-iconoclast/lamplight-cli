@@ -48,7 +48,7 @@ func TestCopyByID_SplitsKindsAndKeepsTheDownload(t *testing.T) {
 	require.NoError(t, item.Err)
 
 	assert.Equal(t, before, tree(t, src), "the download must stay as it is")
-	assert.Equal(t, []string{"Octavia E. Butler/Kindred (1979)/CD1/01.mp3", "Octavia E. Butler/Kindred (1979)/CD2/01.mp3"}, tree(t, f.cfg.AudiobookPath))
+	assert.Equal(t, []string{"Octavia E. Butler/Kindred (1979)/Kindred (1979) - 01.mp3", "Octavia E. Butler/Kindred (1979)/Kindred (1979) - 02.mp3"}, tree(t, f.cfg.AudiobookPath))
 	assert.Equal(t, []string{"Octavia E. Butler/Kindred (1979).pdf"}, tree(t, f.cfg.LibraryPath))
 }
 
